@@ -74,7 +74,10 @@ const transporter = nodemailer.createTransport({
     auth: {
         user: process.env.GMAIL_USER || 'abidalistd@gmail.com',
         pass: process.env.GMAIL_APP_PASSWORD
-    }
+    },
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 5000
 });
 
 // Verify SMTP connection on startup
@@ -125,11 +128,21 @@ app.post('/submit-admission', upload.single('passportPhoto'), async (req, res) =
             }]
         };
 
-        await transporter.sendMail(mailOptions);
-
-        if (file && fs.existsSync(file.path)) {
-            fs.unlinkSync(file.path);
-        }
+        void (async () => {
+            try {
+                await transporter.sendMail(mailOptions);
+            } catch (error) {
+                console.warn('⚠️ Admission email delivery failed after submission was accepted:', error.message);
+            } finally {
+                try {
+                    if (file && fs.existsSync(file.path)) {
+                        fs.unlinkSync(file.path);
+                    }
+                } catch (cleanupError) {
+                    console.warn('⚠️ Could not remove uploaded passport photo:', cleanupError.message);
+                }
+            }
+        })();
 
         res.status(200).json({
             success: true,
