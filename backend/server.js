@@ -25,7 +25,7 @@ if (!fs.existsSync(uploadsDir)) {
 app.use((req, res, next) => {
     res.header('Access-Control-Allow-Origin', '*');
     res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Content-Type');
+    res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
 
     if (req.method === 'OPTIONS') {
         return res.sendStatus(204);
@@ -64,7 +64,7 @@ const fileFilter = function (req, file, cb) {
 
 const upload = multer({
     storage: storage,
-    limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
+    limits: { fileSize: 15 * 1024 * 1024 }, // 15 MB
     fileFilter: fileFilter
 });
 
@@ -254,7 +254,7 @@ app.get('/', (req, res) => {
 app.use((err, req, res, next) => {
     if (err instanceof multer.MulterError) {
         if (err.code === 'LIMIT_FILE_SIZE') {
-            return res.status(400).json({ success: false, message: 'Photo file size must be less than 5MB.' });
+            return res.status(400).json({ success: false, message: 'Photograph size must be 15MB or less.' });
         }
         return res.status(400).json({ success: false, message: err.message });
     }

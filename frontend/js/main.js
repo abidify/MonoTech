@@ -167,14 +167,14 @@ document.addEventListener("DOMContentLoaded", function () {
     photoInput.addEventListener("change", function () {
       const file = this.files && this.files[0];
       if (file) {
-        // Verify file type and size (limit to 5MB)
+        // Verify file type and size (limit to 15MB)
         if (!file.type.match("image.*")) {
           alert("Please select a valid image file (JPG, PNG).");
           this.value = "";
           return;
         }
-        if (file.size > 5 * 1024 * 1024) {
-          alert("Photograph size should be less than 5MB.");
+        if (file.size > 15 * 1024 * 1024) {
+          alert("Photograph size should be less than 15MB.");
           this.value = "";
           return;
         }
@@ -376,7 +376,13 @@ document.addEventListener("DOMContentLoaded", function () {
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.innerHTML =
-          '<i class="fas fa-spinner fa-spin me-2"></i> Submitting...';
+          '<i class="fas fa-spinner fa-spin me-2"></i> Submitting... Please wait (server may take 30-50s to wake up)';
+      }
+      if (submissionFeedback) {
+        submissionFeedback.style.display = "block";
+        submissionFeedback.className = "alert alert-info shadow-sm mt-4 p-4";
+        submissionFeedback.textContent =
+          "Submitting... Please wait (server may take 30-50s to wake up).";
       }
 
       const formData = new FormData(this);
@@ -416,6 +422,9 @@ document.addEventListener("DOMContentLoaded", function () {
           throw new Error(data.message || "Server error");
         }
       } catch (err) {
+        const errorMessage =
+          err.message ||
+          "Could not connect to the server. Please ensure the server is running and try again.";
         if (submissionFeedback) {
           submissionFeedback.style.display = "block";
           submissionFeedback.className =
@@ -425,7 +434,7 @@ document.addEventListener("DOMContentLoaded", function () {
                             <i class="fas fa-exclamation-triangle fa-2x me-3 text-danger"></i>
                             <div>
                                 <h5 class="alert-heading fw-bold mb-2">Submission Failed</h5>
-                                <p class="mb-2">${err.message || "Could not connect to the server. Please ensure the server is running and try again."}</p>
+                                <p class="mb-2">${errorMessage}</p>
                                 <p class="mb-0"><strong>Tip:</strong> You can also print this form and submit it in person at the Govt. Mono Tech Institute Mardan Admission Office.</p>
                             </div>
                         </div>
@@ -434,6 +443,8 @@ document.addEventListener("DOMContentLoaded", function () {
             behavior: "smooth",
             block: "center",
           });
+        } else {
+          alert(errorMessage);
         }
       } finally {
         // Re-enable submit button
@@ -500,6 +511,9 @@ document.addEventListener("DOMContentLoaded", function () {
           throw new Error(data.message || "Server error");
         }
       } catch (err) {
+        const errorMessage =
+          err.message ||
+          "Could not connect to the server. Please try again later or contact the institute directly.";
         if (formMessage) {
           formMessage.innerHTML = `
                         <div class="alert alert-danger shadow-sm p-4">
@@ -507,11 +521,13 @@ document.addEventListener("DOMContentLoaded", function () {
                                 <i class="fas fa-exclamation-triangle fa-2x me-3 text-danger"></i>
                                 <div>
                                     <h5 class="alert-heading fw-bold mb-2">Submission Failed</h5>
-                                    <p class="mb-0">${err.message || "Could not connect to the server. Please try again later or contact the institute directly."}</p>
+                                    <p class="mb-0">${errorMessage}</p>
                                 </div>
                             </div>
                         </div>
                     `;
+        } else {
+          alert(errorMessage);
         }
       } finally {
         if (submitBtn) {
