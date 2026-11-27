@@ -14,6 +14,7 @@ const { createAdmissionPdf, formatSubmissionDate } = require('./admission-pdf');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const RECEIVER_EMAIL = process.env.RECEIVER_EMAIL || process.env.GMAIL_USER || 'abidalistd@gmail.com';
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || RECEIVER_EMAIL;
 
 // ─── Ensure uploads directory exists ────────
 const uploadsDir = path.join(__dirname, 'uploads');
@@ -116,21 +117,48 @@ app.post('/submit-admission', upload.single('passportPhoto'), async (req, res) =
             .replace(/\s+/g, '_') || 'Application';
         const pdfFilename = `${filenamePart(studentName)}_${filenamePart(programName)}_Admission_Form.pdf`;
 
-        const mailOptions = {
-            from: `"Mono Tech Admissions" <${process.env.GMAIL_USER || 'abidalistd@gmail.com'}>`,
-            to: 'abidalistd@gmail.com',
-            subject: `📋 New Admission Application — ${programName} | ${studentName}`,
-            text: `Please find attached the admission application PDF for ${studentName} (Ref: ${applicationNumber}).`,
-            attachments: [{
-                filename: pdfFilename,
-                content: pdf,
-                contentType: 'application/pdf'
-            }]
-        };
-
         void (async () => {
             try {
-                await transporter.sendMail(mailOptions);
+                if (!process.env.RESEND_API_KEY) {
+                    throw new Error('RESEND_API_KEY is not configured in the environment.');
+                }
+
+                const response = await fetch('https://api.resend.com/emails', {
+                    method: 'POST',
+                    headers: {
+                        authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+                        'content-type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        from: 'onboarding@resend.dev',
+                        to: [ADMIN_EMAIL],
+                        subject: `📋 New Admission Application — ${programName} | ${studentName}`,
+                        text: `Please find attached the admission application PDF for ${studentName} (Ref: ${applicationNumber}).`,
+                        attachments: [{
+                            filename: pdfFilename,
+                            content: pdf.toString('base64')
+                        }]
+                    }),
+                    signal: AbortSignal.timeout(15000)
+                });
+                const responseBody = await response.text();
+
+                if (!response.ok) {
+                    throw new Error(
+                        `Resend API returned HTTP ${response.status} ${response.statusText}: ${responseBody || 'empty response body'}`
+                    );
+                }
+
+                let emailId = '';
+                if (responseBody) {
+                    try {
+                        const result = JSON.parse(responseBody);
+                        emailId = result.id ? ` Email ID: ${result.id}` : '';
+                    } catch (parseError) {
+                        console.warn('Resend returned a successful response with non-JSON content:', responseBody);
+                    }
+                }
+                console.info(`✅ Resend accepted admission email for ${applicationNumber}.${emailId}`);
             } catch (error) {
                 console.warn('⚠️ Admission email delivery failed after submission was accepted:', error.message);
             } finally {
