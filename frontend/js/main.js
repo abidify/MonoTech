@@ -2,6 +2,9 @@
    Govt. Mono Tech Institute Mardan - Main JavaScript
    */
 
+const API_BASE_URL =
+  "https://govt-mono-tech-institute-mardan.onrender.com";
+
 document.addEventListener("DOMContentLoaded", function () {
   /*
        HOMEPAGE HERO SLIDER
@@ -379,7 +382,7 @@ document.addEventListener("DOMContentLoaded", function () {
       const formData = new FormData(this);
 
       try {
-        const response = await fetch("/submit-admission", {
+        const response = await fetch(`${API_BASE_URL}/submit-admission`, {
           method: "POST",
           body: formData,
         });
@@ -470,7 +473,7 @@ document.addEventListener("DOMContentLoaded", function () {
       });
 
       try {
-        const response = await fetch("/submit-enquiry", {
+        const response = await fetch(`${API_BASE_URL}/submit-enquiry`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(bodyData),
