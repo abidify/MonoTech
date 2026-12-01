@@ -2,10 +2,15 @@
    Govt. Mono Tech Institute Mardan - Main JavaScript
    */
 
-const API_BASE_URL =
-  "https://govt-mono-tech-institute-mardan.onrender.com";
+const API_BASE_URL = window.location.origin;
 
 document.addEventListener("DOMContentLoaded", function () {
+  document.addEventListener("click", function (event) {
+    if (event.target.closest("[data-print-page]")) {
+      window.print();
+    }
+  });
+
   /*
        HOMEPAGE HERO SLIDER
     */
@@ -167,14 +172,14 @@ document.addEventListener("DOMContentLoaded", function () {
     photoInput.addEventListener("change", function () {
       const file = this.files && this.files[0];
       if (file) {
-        // Verify file type and size (limit to 15MB)
+        // Verify file type and size (limit to 5 MB)
         if (!file.type.match("image.*")) {
           alert("Please select a valid image file (JPG, PNG).");
           this.value = "";
           return;
         }
-        if (file.size > 15 * 1024 * 1024) {
-          alert("Photograph size should be less than 15MB.");
+        if (file.size > 5 * 1024 * 1024) {
+          alert("Photograph size should be 5 MB or less.");
           this.value = "";
           return;
         }
@@ -407,7 +412,7 @@ document.addEventListener("DOMContentLoaded", function () {
                                     <h5 class="alert-heading fw-bold mb-2">Application Submitted Successfully!</h5>
                                     <p class="mb-2">Your admission application (Application Ref: <strong>${data.applicationNumber || "GM-2026-OK"}</strong>) has been emailed to the institute.</p>
                                     <p class="mb-2">Please print a copy of your completed application form for your records and admission verification.</p>
-                                    <button type="button" class="btn btn-outline-success btn-sm mt-2" onclick="window.print()">
+                                    <button type="button" class="btn btn-outline-success btn-sm mt-2" data-print-page>
                                         <i class="fas fa-print me-1"></i> Print / Save Application Copy
                                     </button>
                                 </div>

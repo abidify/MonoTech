@@ -34,7 +34,7 @@ The portal presents institute information, academic departments, faculty and IAM
   - Passport photograph preview and validation
   - Candidate undertaking/declaration
 - Admission submission through a multipart HTTP POST request
-- Gmail/Nodemailer email delivery of admission applications and admission enquiries
+- Resend delivery of admission applications and Gmail/Nodemailer delivery of enquiries
 - Admission application PDF generation with the submitted passport photograph
 - PDFKit and Sharp-based PDF creation and image processing
 - Browser print and print/save workflows for completed application forms
@@ -60,7 +60,9 @@ The portal presents institute information, academic departments, faculty and IAM
 - Node.js
 - Express 4
 - Multer for passport photograph uploads
-- Nodemailer with Gmail SMTP
+- Resend HTTPS API for admission applications and enquiries in production
+- Optional Nodemailer/Gmail SMTP fallback for local development
+- Helmet security headers and Express Rate Limit
 - dotenv for environment configuration
 - Node.js `fs` and `path` modules
 
@@ -72,10 +74,12 @@ Declared by `backend/package.json`:
 |---|---|
 | `express` | HTTP server and static frontend hosting |
 | `multer` | Multipart admission-form and photograph handling |
-| `nodemailer` | Gmail SMTP email delivery |
+| `nodemailer` | Optional Gmail SMTP fallback for local development |
 | `dotenv` | Loads backend configuration from `.env` |
 | `pdfkit` | Generates complete admission application PDF documents |
-| `sharp` | Processes uploaded passport photographs for PDF embedding |
+| `sharp` | Validates and processes uploaded passport photographs |
+| `helmet` | Sets browser security headers |
+| `express-rate-limit` | Limits public form submissions |
 
 The root `package.json` uses npm workspaces and provides scripts for starting the backend workspace.
 
@@ -85,11 +89,13 @@ The root `package.json` uses npm workspaces and provides scripts for starting th
 MonoTech/
 ├── package.json               # Root npm workspace scripts
 ├── package-lock.json          # Reproducible npm dependency lockfile
+├── render.yaml                # Render deployment blueprint
 ├── backend/
 │   ├── package.json           # Backend dependencies and scripts
 │   ├── server.js              # Express server, routes, SMTP, and upload handling
 │   ├── admission-pdf.js       # Admission PDF generation and submission-date formatting
-│   ├── .env                   # Local environment configuration
+│   ├── .env.example           # Safe local environment template
+│   ├── .env                   # Local secrets (never commit)
 │   └── uploads/
 │       └── .gitkeep           # Keeps the temporary upload directory in source control
 ├── frontend/
@@ -113,9 +119,10 @@ MonoTech/
 
 ## Prerequisites
 
-- Node.js 18 or newer (recommended)
+- Node.js 20 or newer
 - npm
-- A Gmail account with an available app password
+- A Resend account and verified sender domain for production email delivery
+- Optional Gmail app password for local-development email fallback
 - Internet access for Bootstrap, Font Awesome, Google Fonts, Google Maps, Facebook, and Instagram resources
 
 ## Installation and Local Setup
@@ -133,7 +140,7 @@ MonoTech/
    npm install
    ```
 
-3. Configure `backend/.env` using the placeholders described below.
+3. Copy `backend/.env.example` to `backend/.env` and add your local email-service values.
 
 4. Start the Express server:
 
@@ -157,23 +164,30 @@ The default port is `3000` when `PORT` is not set.
 
 ## Environment Variables
 
-Create or update `backend/.env`:
+Copy `backend/.env.example` to `backend/.env` for local development. Gmail SMTP is used only when `NODE_ENV` is not `production` and both Gmail values are configured; production always uses Resend.
 
 ```dotenv
 PORT=3000
 GMAIL_USER=your-gmail-address@example.com
 GMAIL_APP_PASSWORD=your-gmail-app-password
-RECEIVER_EMAIL=recipient-address@example.com
+RECEIVER_EMAIL=admissions@example.com
+ADMIN_EMAIL=admissions@example.com
+RESEND_API_KEY=re_your_resend_api_key
+RESEND_FROM_EMAIL=Mono Tech Admissions <admissions@your-verified-domain.example>
 ```
 
 | Variable | Required | Purpose |
 |---|---|---|
 | `PORT` | No | Express server port; defaults to `3000` |
-| `GMAIL_USER` | Yes | Gmail SMTP sender account |
-| `GMAIL_APP_PASSWORD` | Yes | Gmail app password used by Nodemailer |
-| `RECEIVER_EMAIL` | No | Destination email; falls back to `GMAIL_USER` when omitted |
+| `NODE_ENV` | Production | Set to `production` on Render; prevents any Gmail SMTP attempt |
+| `GMAIL_USER` | Local only | Optional Gmail SMTP sender account for local development |
+| `GMAIL_APP_PASSWORD` | Local only | Optional Gmail app password for local development |
+| `RECEIVER_EMAIL` | Yes | Destination address for enquiries |
+| `ADMIN_EMAIL` | No | Admission destination; defaults to `RECEIVER_EMAIL` |
+| `RESEND_API_KEY` | Production | Resend API key for admission and enquiry emails |
+| `RESEND_FROM_EMAIL` | Production | Sender verified with Resend, e.g. `Mono Tech Admissions <admissions@your-domain.example>` |
 
-Do not commit real passwords or app passwords. If an existing `.env` contains credentials, rotate them before publishing or sharing the repository.
+Keep all real credentials in local ignored `.env` files or your host's secret environment-variable settings. Never put secrets in frontend files, Git, screenshots, or deployment logs. If a credential was ever shared or committed, revoke and replace it before deploying.
 
 ## Usage and Routes
 
@@ -198,6 +212,7 @@ Static frontend files are served by Express from the `frontend` directory.
 | Method | Route | Purpose |
 |---|---|---|
 | `GET` | `/` | Serves `frontend/index.html` |
+| `GET` | `/healthz` | Public health check used by Render |
 | `POST` | `/submit-admission` | Accepts `multipart/form-data` with the `passportPhoto` field, validates image type and size through Multer, generates a complete DIT/DAE admission PDF, emails it as an attachment, and returns a generated `GM-` application reference |
 | `POST` | `/submit-enquiry` | Accepts JSON admission-enquiry data and emails the institute |
 
@@ -209,6 +224,24 @@ Admission photograph uploads are limited to 5 MB in the frontend and backend and
 - Accepted by frontend: image files
 - Multer file filter: JPEG, JPG, PNG, GIF, and WebP
 - Maximum size: 5 MB
+
+The backend validates form fields and image content, escapes enquiry content in HTML email, rejects cross-origin browser form submissions, limits submissions to 10 requests per IP per 15 minutes, and sets Helmet security headers including a Content Security Policy. The policy allows the required Bootstrap, Font Awesome, and Google Fonts resources; inline styles remain allowed for the current page design, but inline scripts are blocked. CORS is not enabled: the frontend and API are intentionally served from the same origin.
+
+## Deploy to Render
+
+This project serves the website and API from one Node web service, so there is no separate frontend deployment or CORS setup.
+
+1. **Prepare the repository.** Commit and push the project to a private GitHub repository. Check that `backend/.env` is ignored and that no real email credentials have been committed. If a real secret has ever been exposed, revoke it and create a replacement first.
+2. **Prepare email delivery.** In Resend, verify a domain you control and create an API key. Use a sender address on that verified domain. Gmail setup is optional and only needed for a local-development fallback.
+   - Choose the institute inbox for `RECEIVER_EMAIL` and `ADMIN_EMAIL`.
+3. **Create the Render service.** In Render, choose **New → Blueprint**, connect the repository, and approve the `render.yaml` configuration. It builds with `npm ci`, starts with `npm start`, and checks `/healthz`.
+4. **Add environment values in Render.** The blueprint sets `NODE_ENV=production`. In the service's **Environment** settings, add `RECEIVER_EMAIL`, `ADMIN_EMAIL` (optional; defaults to `RECEIVER_EMAIL`), `RESEND_API_KEY`, and `RESEND_FROM_EMAIL`. Do not add Gmail credentials to Render. Enter secrets directly in Render; never put them in `render.yaml` or Git. Save and deploy.
+5. **Wait for the deploy to become Live.** Open the Render `onrender.com` URL. Check the homepage and all navigation pages, then open `/healthz` and confirm it returns `{"status":"ok"}`.
+6. **Test both forms before sharing the URL.** Submit one test enquiry and one test application using a small JPG or PNG. Confirm both arrive in the institute inbox and the application PDF opens. Verify Render logs show no configuration or email errors, and never copy secrets into support messages.
+7. **Add a custom domain only after testing.** Add it in Render's settings, follow the DNS records Render provides, wait for the domain's TLS certificate, and test the site and both forms again over HTTPS.
+8. **Keep a rollback path.** Before changing email settings or DNS, note the last healthy Render deploy. If the new deploy fails a check, use Render's previous successful deploy/rollback option and fix the issue before trying again.
+
+Render's free service may sleep when idle and take time to wake up. This guide reduces deployment risk but no public service can be guaranteed risk-free. Keep dependencies updated, monitor failed submissions, and periodically rotate email credentials. Uploaded photographs are temporary; do not use the service as long-term document storage.
 
 ## Credits and License
 
