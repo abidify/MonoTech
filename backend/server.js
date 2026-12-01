@@ -185,6 +185,93 @@ function requireSameOrigin(req, res, next) {
     next();
 }
 
+function getAppsScriptEndpoint() {
+    if (!process.env.APPS_SCRIPT_URL) {
+        return null;
+    }
+    try {
+        const endpoint = new URL(process.env.APPS_SCRIPT_URL);
+        if (endpoint.protocol !== 'https:' ||
+            endpoint.hostname !== 'script.google.com' ||
+            !/^\/macros\/s\/[^/]+\/exec\/?$/.test(endpoint.pathname)) {
+            return null;
+        }
+        return endpoint;
+    } catch {
+        return null;
+    }
+}
+
+function createDeliveryError(message, statusCode) {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+    return error;
+}
+
+async function sendAdmissionEmailViaAppsScript({ endpoint, pdf, fileName, subject, message, recipient }) {
+    let response;
+    const signal = AbortSignal.timeout(25000);
+    try {
+        response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                token: process.env.APPS_SCRIPT_SECRET,
+                pdfBase64: pdf.toString('base64'),
+                fileName,
+                subject,
+                message,
+                to: recipient
+            }),
+            redirect: 'manual',
+            signal
+        });
+        if ([301, 302, 303].includes(response.status)) {
+            const location = response.headers.get('location');
+            if (!location) {
+                throw createDeliveryError('Apps Script returned an invalid redirect.', 502);
+            }
+            const redirectedEndpoint = new URL(location, endpoint);
+            if (redirectedEndpoint.protocol !== 'https:' ||
+                !['script.google.com', 'script.googleusercontent.com'].includes(redirectedEndpoint.hostname)) {
+                throw createDeliveryError('Apps Script redirected to an untrusted host.', 502);
+            }
+            response = await fetch(redirectedEndpoint, {
+                method: 'GET',
+                redirect: 'error',
+                signal
+            });
+        } else if (response.status >= 300 && response.status < 400) {
+            throw createDeliveryError('Apps Script returned an unsupported redirect.', 502);
+        }
+    } catch (error) {
+        if (error.statusCode) {
+            throw error;
+        }
+        if (error.name === 'TimeoutError' || error.name === 'AbortError') {
+            throw createDeliveryError('Apps Script request timed out.', 504);
+        }
+        throw createDeliveryError('Apps Script request failed.', 502);
+    }
+
+    if (!response.ok) {
+        throw createDeliveryError(`Apps Script returned HTTP ${response.status}.`, 502);
+    }
+
+    let result;
+    try {
+        result = await response.json();
+    } catch (error) {
+        if (error.name === 'TimeoutError' || error.name === 'AbortError') {
+            throw createDeliveryError('Apps Script response timed out.', 504);
+        }
+        throw createDeliveryError('Apps Script returned invalid JSON.', 502);
+    }
+    if (!result || result.success !== true) {
+        throw createDeliveryError('Apps Script did not confirm email delivery.', 502);
+    }
+}
+
 // ─── Multer Configuration (passport photo uploads) ───────
 const storage = multer.diskStorage({
     destination: function (req, file, cb) {
@@ -214,7 +301,7 @@ const upload = multer({
     fileFilter: fileFilter
 });
 
-// Gmail SMTP is a local-development fallback; production uses Resend over HTTPS.
+// Gmail SMTP is a local-development fallback; production uses HTTP email APIs.
 const transporter = process.env.NODE_ENV !== 'production' &&
     process.env.GMAIL_USER &&
     process.env.GMAIL_APP_PASSWORD
@@ -253,9 +340,9 @@ app.post('/submit-admission', requireSameOrigin, submissionLimiter, upload.singl
         if (!file) {
             return res.status(400).json({ success: false, message: 'Please attach a valid passport photograph.' });
         }
-        const resendConfigured = process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL;
-        if (!ADMIN_EMAIL || (!transporter && !resendConfigured)) {
-            console.error('Admission email unavailable: configure ADMIN_EMAIL and Resend credentials, or local Gmail credentials outside production.');
+        const appsScriptEndpoint = getAppsScriptEndpoint();
+        if (!ADMIN_EMAIL || (!transporter && (!appsScriptEndpoint || !process.env.APPS_SCRIPT_SECRET))) {
+            console.error('Admission email unavailable: configure ADMIN_EMAIL, APPS_SCRIPT_URL, and APPS_SCRIPT_SECRET, or local Gmail credentials outside production.');
             return res.status(503).json({
                 success: false,
                 message: 'Admission submissions are temporarily unavailable. Please contact the institute.'
@@ -295,37 +382,24 @@ app.post('/submit-admission', requireSameOrigin, submissionLimiter, upload.singl
             photoPath: file.path
         });
         const subject = `New Admission Application — ${programName} | ${studentName}`;
-        const text = `Please find attached the admission application PDF for ${studentName} (Ref: ${applicationRef}).`;
+        const message = `Please find attached the admission application PDF for ${studentName} (Ref: ${applicationRef}).`;
         if (transporter) {
             await transporter.sendMail({
                 from: `"Mono Tech Admissions" <${process.env.GMAIL_USER}>`,
                 to: ADMIN_EMAIL,
                 subject,
-                text,
+                text: message,
                 attachments: [{ filename: pdfFilename, content: pdf }]
             });
         } else {
-            const response = await fetch('https://api.resend.com/emails', {
-                method: 'POST',
-                headers: {
-                    authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-                    'content-type': 'application/json'
-                },
-                body: JSON.stringify({
-                    from: process.env.RESEND_FROM_EMAIL,
-                    to: [ADMIN_EMAIL],
-                    subject,
-                    text,
-                    attachments: [{
-                        filename: pdfFilename,
-                        content: pdf.toString('base64')
-                    }]
-                }),
-                signal: AbortSignal.timeout(15000)
+            await sendAdmissionEmailViaAppsScript({
+                endpoint: appsScriptEndpoint,
+                pdf,
+                fileName: pdfFilename,
+                subject,
+                message,
+                recipient: ADMIN_EMAIL
             });
-            if (!response.ok) {
-                throw new Error(`Resend API returned HTTP ${response.status}.`);
-            }
         }
 
         res.status(200).json({
@@ -337,9 +411,13 @@ app.post('/submit-admission', requireSameOrigin, submissionLimiter, upload.singl
     } catch (error) {
         console.error('Admission submission processing failed:', error.message);
         if (!res.headersSent) {
-            res.status(500).json({
+            res.status(error.statusCode || 500).json({
                 success: false,
-                message: 'There was an error processing your application. Please try again or contact the institute directly.'
+                message: error.statusCode === 504
+                    ? 'The email service timed out. Please try again or contact the institute directly.'
+                    : error.statusCode === 502
+                        ? 'The email service did not confirm delivery. Please try again or contact the institute directly.'
+                        : 'There was an error processing your application. Please try again or contact the institute directly.'
             });
         }
     } finally {

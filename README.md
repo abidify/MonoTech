@@ -34,7 +34,7 @@ The portal presents institute information, academic departments, faculty and IAM
   - Passport photograph preview and validation
   - Candidate undertaking/declaration
 - Admission submission through a multipart HTTP POST request
-- Resend delivery of admission applications and Gmail/Nodemailer delivery of enquiries
+- Google Apps Script Gmail delivery of admission PDFs and Resend delivery of enquiries
 - Admission application PDF generation with the submitted passport photograph
 - PDFKit and Sharp-based PDF creation and image processing
 - Browser print and print/save workflows for completed application forms
@@ -60,7 +60,8 @@ The portal presents institute information, academic departments, faculty and IAM
 - Node.js
 - Express 4
 - Multer for passport photograph uploads
-- Resend HTTPS API for admission applications and enquiries in production
+- Google Apps Script HTTPS Web App for admission applications in production
+- Resend HTTPS API for enquiries in production
 - Optional Nodemailer/Gmail SMTP fallback for local development
 - Helmet security headers and Express Rate Limit
 - dotenv for environment configuration
@@ -121,7 +122,8 @@ MonoTech/
 
 - Node.js 20 or newer
 - npm
-- A Resend account and verified sender domain for production email delivery
+- A Google Apps Script Web App configured to validate the shared secret and send mail with GmailApp
+- A Resend account and verified sender domain for enquiry email delivery
 - Optional Gmail app password for local-development email fallback
 - Internet access for Bootstrap, Font Awesome, Google Fonts, Google Maps, Facebook, and Instagram resources
 
@@ -164,7 +166,7 @@ The default port is `3000` when `PORT` is not set.
 
 ## Environment Variables
 
-Copy `backend/.env.example` to `backend/.env` for local development. Gmail SMTP is used only when `NODE_ENV` is not `production` and both Gmail values are configured; production always uses Resend.
+Copy `backend/.env.example` to `backend/.env` for local development. Gmail SMTP is used only when `NODE_ENV` is not `production` and both Gmail values are configured. In production, admission PDFs go through the Apps Script Web App and enquiries go through Resend.
 
 ```dotenv
 PORT=3000
@@ -173,7 +175,9 @@ GMAIL_APP_PASSWORD=your-gmail-app-password
 RECEIVER_EMAIL=admissions@example.com
 ADMIN_EMAIL=admissions@example.com
 RESEND_API_KEY=re_your_resend_api_key
-RESEND_FROM_EMAIL=Mono Tech Admissions <admissions@your-verified-domain.example>
+RESEND_FROM_EMAIL=Mono Tech Enquiries <enquiries@your-verified-domain.example>
+APPS_SCRIPT_URL=https://script.google.com/macros/s/replace-with-deployment-id/exec
+APPS_SCRIPT_SECRET=replace-with-apps-script-shared-secret
 ```
 
 | Variable | Required | Purpose |
@@ -184,8 +188,10 @@ RESEND_FROM_EMAIL=Mono Tech Admissions <admissions@your-verified-domain.example>
 | `GMAIL_APP_PASSWORD` | Local only | Optional Gmail app password for local development |
 | `RECEIVER_EMAIL` | Yes | Destination address for enquiries |
 | `ADMIN_EMAIL` | No | Admission destination; defaults to `RECEIVER_EMAIL` |
-| `RESEND_API_KEY` | Production | Resend API key for admission and enquiry emails |
-| `RESEND_FROM_EMAIL` | Production | Sender verified with Resend, e.g. `Mono Tech Admissions <admissions@your-domain.example>` |
+| `RESEND_API_KEY` | Production | Resend API key for enquiry emails |
+| `RESEND_FROM_EMAIL` | Production | Sender verified with Resend for enquiries |
+| `APPS_SCRIPT_URL` | Production | HTTPS Google Apps Script Web App deployment URL |
+| `APPS_SCRIPT_SECRET` | Production | Shared token checked by the Apps Script Web App |
 
 Keep all real credentials in local ignored `.env` files or your host's secret environment-variable settings. Never put secrets in frontend files, Git, screenshots, or deployment logs. If a credential was ever shared or committed, revoke and replace it before deploying.
 
@@ -213,7 +219,7 @@ Static frontend files are served by Express from the `frontend` directory.
 |---|---|---|
 | `GET` | `/` | Serves `frontend/index.html` |
 | `GET` | `/healthz` | Public health check used by Render |
-| `POST` | `/submit-admission` | Accepts `multipart/form-data` with the `passportPhoto` field, validates image type and size through Multer, generates a complete DIT/DAE admission PDF, emails it as an attachment, and returns a generated `GM-` application reference |
+| `POST` | `/submit-admission` | Accepts `multipart/form-data` with the `passportPhoto` field, validates the application, generates a DIT/DAE PDF, and waits for Apps Script to confirm delivery before returning the application reference |
 | `POST` | `/submit-enquiry` | Accepts JSON admission-enquiry data and emails the institute |
 
 Admission photograph uploads are limited to 5 MB in the frontend and backend and are removed from `backend/uploads` after an email is sent or an error is handled.
@@ -232,10 +238,13 @@ The backend validates form fields and image content, escapes enquiry content in 
 This project serves the website and API from one Node web service, so there is no separate frontend deployment or CORS setup.
 
 1. **Prepare the repository.** Commit and push the project to a private GitHub repository. Check that `backend/.env` is ignored and that no real email credentials have been committed. If a real secret has ever been exposed, revoke it and create a replacement first.
-2. **Prepare email delivery.** In Resend, verify a domain you control and create an API key. Use a sender address on that verified domain. Gmail setup is optional and only needed for a local-development fallback.
+2. **Prepare email delivery.**
+   - In Apps Script, deploy the Web App to execute as the account that owns the institute Gmail mailbox. Its `doPost` handler must compare the incoming `token` against a script-side secret, decode `pdfBase64`, attach the file using `fileName`, send the supplied `subject` and `message` to the supplied `to` address (or a script-configured institute address), then return JSON containing `{"success":true}` only after GmailApp succeeds. Allow access to the Web App without Google sign-in so Render can call it; the shared token is the request authorization.
+   - In Resend, verify a domain you control and create an API key for enquiry messages. Use a sender address on that verified domain.
+   - Gmail SMTP credentials are optional and only used for local development.
    - Choose the institute inbox for `RECEIVER_EMAIL` and `ADMIN_EMAIL`.
 3. **Create the Render service.** In Render, choose **New → Blueprint**, connect the repository, and approve the `render.yaml` configuration. It builds with `npm ci`, starts with `npm start`, and checks `/healthz`.
-4. **Add environment values in Render.** The blueprint sets `NODE_ENV=production`. In the service's **Environment** settings, add `RECEIVER_EMAIL`, `ADMIN_EMAIL` (optional; defaults to `RECEIVER_EMAIL`), `RESEND_API_KEY`, and `RESEND_FROM_EMAIL`. Do not add Gmail credentials to Render. Enter secrets directly in Render; never put them in `render.yaml` or Git. Save and deploy.
+4. **Add environment values in Render.** The blueprint sets `NODE_ENV=production`. In the service's **Environment** settings, set `RECEIVER_EMAIL`, `ADMIN_EMAIL` (optional; defaults to `RECEIVER_EMAIL`), `APPS_SCRIPT_URL`, `APPS_SCRIPT_SECRET`, `RESEND_API_KEY`, and `RESEND_FROM_EMAIL`. Do not add Gmail SMTP credentials to Render. Enter secrets directly in Render; never put them in `render.yaml` or Git. Save and deploy.
 5. **Wait for the deploy to become Live.** Open the Render `onrender.com` URL. Check the homepage and all navigation pages, then open `/healthz` and confirm it returns `{"status":"ok"}`.
 6. **Test both forms before sharing the URL.** Submit one test enquiry and one test application using a small JPG or PNG. Confirm both arrive in the institute inbox and the application PDF opens. Verify Render logs show no configuration or email errors, and never copy secrets into support messages.
 7. **Add a custom domain only after testing.** Add it in Render's settings, follow the DNS records Render provides, wait for the domain's TLS certificate, and test the site and both forms again over HTTPS.
